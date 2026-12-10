@@ -130,7 +130,9 @@ def test_manifests_generation_with_opensearch(juju: jubilant.Juju, juju_vm: jubi
 
     logger.info("Integrate opensearch with self-signed-certificates")
     # Integrate opensearch with self-signed-certificates
-    juju_vm.integrate(OPENSEARCH_APP_NAME, SELF_SIGNED_CERTIFICATES_APP_NAME)
+    juju_vm.integrate(
+        f"{OPENSEARCH_APP_NAME}:certificates", f"{SELF_SIGNED_CERTIFICATES_APP_NAME}:certificates"
+    )
 
     logger.info("Waiting for apps to settle in...")
     juju_vm.wait(
