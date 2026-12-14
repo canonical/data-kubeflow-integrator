@@ -6,6 +6,7 @@
 
 import dataclasses
 from pathlib import Path
+from unittest.mock import Mock
 
 import yaml
 from charms.data_platform_libs.v0.data_models import json
@@ -13,6 +14,7 @@ from ops import ActiveStatus, BlockedStatus, testing
 from ops.testing import Relation, State
 
 from charm import KubeflowIntegratorCharm
+from managers.spark import SparkManager
 
 CONFIG = yaml.safe_load(Path("./config.yaml").read_text())
 ACTIONS = yaml.safe_load(Path("./actions.yaml").read_text())
@@ -256,3 +258,22 @@ def test_charm_active_and_manifests_generated_when_serviceaccount_configured(
     assert notebook_poddefault["spec"]["selector"] == {
         "matchLabels": {"access-spark-notebook": "true"}
     }
+
+
+def test_is_ambient_requires_driver_and_executor_labels():
+    """Ambient mode requires the Spark driver and executor properties."""
+    state = Mock()
+    state.spark_requirer.fetch_relation_field.return_value = json.dumps(
+        {
+            "spark.kubernetes.driver.label.istio.io/dataplane-mode": "ambient",
+            "spark.kubernetes.executor.label.istio.io/dataplane-mode": "ambient",
+        }
+    )
+    manager = SparkManager(state)
+
+    assert manager.is_ambient(relation_id=1)
+
+    state.spark_requirer.fetch_relation_field.return_value = json.dumps(
+        {"spark.kubernetes.driver.label.istio.io/dataplane-mode": "ambient"}
+    )
+    assert not manager.is_ambient(relation_id=1)

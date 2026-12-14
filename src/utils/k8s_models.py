@@ -67,6 +67,13 @@ class PodDefaultAnnotation(BaseModel):
     value: str
 
 
+class PodDefaultLabel(BaseModel):
+    """Structured model for labels in a pod-default."""
+
+    key: str
+    value: str
+
+
 class K8sPodDefaultManifestInfo(BaseModel):
     """Structured model used to group info regarding a pod default, to be used to generate k8s poddefault manifest."""
 
@@ -78,6 +85,7 @@ class K8sPodDefaultManifestInfo(BaseModel):
     secret_volumes: list[PodDefaultSecretVolume] | None = None
     annotations: list[PodDefaultAnnotation] | None = None
     args: list[str] | None = None
+    labels: list[PodDefaultLabel] | None = None
 
 
 @dataclass

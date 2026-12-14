@@ -7,6 +7,7 @@
 from typing import cast
 
 import yaml
+import json
 from charms.resource_dispatcher.v0.kubernetes_manifests import (
     KubernetesManifest,  # type: ignore[import-untyped]
 )
@@ -136,6 +137,27 @@ class SparkManager(ManagerStatusProtocol, WithLogging):
             if res["kind"] == kind
         ]
 
+    def is_ambient(self, relation_id: int) -> bool:
+        """Check if the current spark relation is ambient."""
+        spark_properties_raw = cast(
+            str,
+            self.state.spark_requirer.fetch_relation_field(
+                relation_id=relation_id, field="spark-properties"
+            ),
+        )
+
+        spark_properties = json.loads(spark_properties_raw)
+
+        self.logger.info(f"Spark Properties: {spark_properties}")
+
+        return (
+            spark_properties.get("spark.kubernetes.driver.label.istio.io/dataplane-mode")
+            == "ambient"
+        ) and (
+            spark_properties.get("spark.kubernetes.executor.label.istio.io/dataplane-mode")
+            == "ambient"
+        )
+
     def generate_manifests(self) -> ReconciledManifests:
         """Generate kubernetes manifests for the current spark relation."""
         if not (self.state.is_spark_related() and self.state.active_spark_service_account):
@@ -174,6 +196,10 @@ class SparkManager(ManagerStatusProtocol, WithLogging):
             self.state.is_k8s_rolebindings_manifests_related(),
         )
 
+        ambient_mode = self.is_ambient(relation_id=relation.id)
+
+        self.logger.info(f"Ambient mode: {ambient_mode}")
+
         spark_pipeline_poddefault = generate_poddefault_manifest(
             self.manifest_manager.poddefault_k8s_template,
             self.state.profile_config.profile,
@@ -185,7 +211,9 @@ class SparkManager(ManagerStatusProtocol, WithLogging):
                     f" --conf spark.kubernetes.executor.annotation.traffic.sidecar.istio.io/excludeInboundPorts={SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}"
                     f" --conf spark.kubernetes.executor.annotation.traffic.sidecar.istio.io/excludeOutboundPorts={SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}"
                     " pyspark-shell"
-                ),
+                )
+                if not ambient_mode
+                else "pyspark-shell",
             },
             database_name=SPARK,
             poddefault_name=SPARK_PIPELINE_PODDEFAULT_NAME,
@@ -193,7 +221,10 @@ class SparkManager(ManagerStatusProtocol, WithLogging):
             annotations={
                 "traffic.sidecar.istio.io/excludeInboundPorts": f"{SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}",
                 "traffic.sidecar.istio.io/excludeOutboundPorts": f"{SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}",
-            },
+            }
+            if not ambient_mode
+            else {},
+            labels={"istio.io/dataplane-mode": "ambient"} if ambient_mode else {},
             fieldrefs={"SPARK_NAMESPACE": "metadata.namespace"},
             selector_name=SPARK_PIPELINE_PODDEFAULT_SELECTOR_LABEL,
         )
@@ -204,24 +235,28 @@ class SparkManager(ManagerStatusProtocol, WithLogging):
             database_name=SPARK,
             poddefault_name=SPARK_NOTEBOOK_PODDEFAULT_NAME,
             poddefault_description=SPARK_NOTEBOOK_PODDEFAULT_DESC,
-            args=[
-                "--namespace",
-                "$SPARK_NAMESPACE",
-                "--username",
-                "$SPARK_SERVICE_ACCOUNT",
-                "--conf",
-                f"spark.driver.port={SPARK_DRIVER_PORT}",
-                "--conf",
-                f"spark.blockManager.port={SPARK_BLOCK_MANAGER_PORT}",
-                "--conf",
-                f"spark.kubernetes.executor.annotation.traffic.sidecar.istio.io/excludeInboundPorts={SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}",
-                "--conf",
-                f"spark.kubernetes.executor.annotation.traffic.sidecar.istio.io/excludeOutboundPorts={SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}",
-            ],
+            args=["--namespace", "$SPARK_NAMESPACE", "--username", "$SPARK_SERVICE_ACCOUNT"]
+            + (
+                [
+                    "--conf",
+                    f"spark.driver.port={SPARK_DRIVER_PORT}",
+                    "--conf",
+                    f"spark.blockManager.port={SPARK_BLOCK_MANAGER_PORT}",
+                    "--conf",
+                    f"spark.kubernetes.executor.annotation.traffic.sidecar.istio.io/excludeInboundPorts={SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}",
+                    "--conf",
+                    f"spark.kubernetes.executor.annotation.traffic.sidecar.istio.io/excludeOutboundPorts={SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}",
+                ]
+                if not ambient_mode
+                else []
+            ),
             annotations={
                 "traffic.sidecar.istio.io/excludeInboundPorts": f"{SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}",
                 "traffic.sidecar.istio.io/excludeOutboundPorts": f"{SPARK_DRIVER_PORT},{SPARK_BLOCK_MANAGER_PORT}",
-            },
+            }
+            if not ambient_mode
+            else {},
+            labels={"istio.io/dataplane-mode": "ambient"} if ambient_mode else {},
             fieldrefs={"SPARK_NAMESPACE": "metadata.namespace"},
             selector_name=SPARK_NOTEBOOK_PODDEFAULT_SELECTOR_LABEL,
         )
