@@ -60,7 +60,7 @@ jobs:
 
   lint:
     name: Lint
-    uses: canonical/data-platform-workflows/.github/workflows/lint_workflows.yaml@v56.0.0
+    uses: canonical/data-platform-workflows/.github/workflows/lint.yaml@v32.1.0
     permissions:
       contents: read
 
