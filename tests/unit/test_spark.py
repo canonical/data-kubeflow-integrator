@@ -7,6 +7,7 @@
 import dataclasses
 from pathlib import Path
 
+import pytest
 import yaml
 from charms.data_platform_libs.v0.data_models import json
 from ops import ActiveStatus, BlockedStatus, testing
@@ -106,8 +107,32 @@ def test_charm_blocked_when_integrated_with_spark_with_no_serviceaccount(
     assert "Missing config(s): 'spark-service-account'" in status.message
 
 
+@pytest.mark.parametrize(
+    ("spark_properties", "expected_labels"),
+    [
+        pytest.param({}, None, id="without-ambient"),
+        pytest.param(
+            {
+                "spark.kubernetes.driver.label.istio.io/dataplane-mode": "ambient",
+                "spark.kubernetes.executor.label.istio.io/dataplane-mode": "ambient",
+            },
+            {"istio.io/dataplane-mode": "ambient"},
+            id="ambient",
+        ),
+        pytest.param(
+            {"spark.kubernetes.driver.label.istio.io/dataplane-mode": "ambient"},
+            None,
+            id="driver-only",
+        ),
+        pytest.param(
+            {"spark.kubernetes.executor.label.istio.io/dataplane-mode": "ambient"},
+            None,
+            id="executor-only",
+        ),
+    ],
+)
 def test_charm_active_and_manifests_generated_when_serviceaccount_configured(
-    base_state, charm_configuration: dict
+    base_state, charm_configuration: dict, spark_properties: dict, expected_labels: dict | None
 ):
     """Check that charm will be in active status and sharing manifests when serviceaccount is configured."""
     charm_configuration["options"]["profile"]["default"] = "profile-name"
@@ -124,7 +149,9 @@ def test_charm_active_and_manifests_generated_when_serviceaccount_configured(
         endpoint="spark",
         remote_app_data={
             "service-account": "profile-name:spark",
-            "spark-properties": SPARK_PROPERTIES_DATA,
+            "spark-properties": json.dumps(
+                {**json.loads(SPARK_PROPERTIES_DATA), **spark_properties}
+            ),
             "resource-manifest": RESOURCE_MANIFEST_DATA,
         },
     )
@@ -231,6 +258,9 @@ def test_charm_active_and_manifests_generated_when_serviceaccount_configured(
         pd for pd in kubernetes_manifests if pd["metadata"]["name"] == "pyspark-notebook"
     ][0]
 
+    for poddefault in (pipeline_poddefault, notebook_poddefault):
+        assert poddefault["spec"].get("labels") == expected_labels
+
     assert pipeline_poddefault["apiVersion"] == "kubeflow.org/v1alpha1"
     assert pipeline_poddefault["kind"] == "PodDefault"
     assert pipeline_poddefault["metadata"]["namespace"] == "profile-name"
@@ -256,3 +286,38 @@ def test_charm_active_and_manifests_generated_when_serviceaccount_configured(
     assert notebook_poddefault["spec"]["selector"] == {
         "matchLabels": {"access-spark-notebook": "true"}
     }
+
+
+def test_missing_spark_properties_does_not_generate_poddefaults(
+    base_state: State, charm_configuration: dict
+):
+    """Wait for Spark relation data before generating PodDefaults."""
+    charm_configuration["options"]["profile"]["default"] = "profile-name"
+    charm_configuration["options"]["spark-service-account"]["default"] = "spark"
+    ctx = testing.Context(
+        KubeflowIntegratorCharm,
+        meta=METADATA,
+        config=charm_configuration,
+        actions=ACTIONS,
+        unit_id=0,
+    )
+    spark_relation = Relation(
+        endpoint="spark",
+        remote_app_data={
+            "service-account": "profile-name:spark",
+            "resource-manifest": RESOURCE_MANIFEST_DATA,
+        },
+    )
+    pod_defaults_relation = Relation(endpoint="pod-defaults", interface="kubernetes_manifest")
+    state_in = dataclasses.replace(
+        base_state, relations=[*base_state.relations, spark_relation, pod_defaults_relation]
+    )
+
+    state_out = ctx.run(ctx.on.relation_changed(pod_defaults_relation), state_in)
+
+    app_data = state_out.get_relation(pod_defaults_relation.id).local_app_data
+    manifest_secret = next(
+        secret for secret in state_out.secrets if secret.id == app_data["kubernetes_manifests"]
+    )
+    assert manifest_secret.latest_content is not None
+    assert json.loads(manifest_secret.latest_content["manifests"]) == []
