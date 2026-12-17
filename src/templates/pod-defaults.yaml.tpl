@@ -53,7 +53,7 @@ spec:
       {% for label in pod_default.labels %}
       {{ label.key }}: {{ label.value }}
       {% endfor %}
-  {% endif %}  
+  {% endif %}
   {% if pod_default.args %}
   args:
     {% for arg in pod_default.args %}
