@@ -4,10 +4,10 @@
 
 """Manager for Spark related tasks."""
 
+import json
 from typing import cast
 
 import yaml
-import json
 from charms.resource_dispatcher.v0.kubernetes_manifests import (
     KubernetesManifest,  # type: ignore[import-untyped]
 )
@@ -148,8 +148,6 @@ class SparkManager(ManagerStatusProtocol, WithLogging):
 
         spark_properties = json.loads(spark_properties_raw)
 
-        self.logger.info(f"Spark Properties: {spark_properties}")
-
         return (
             spark_properties.get("spark.kubernetes.driver.label.istio.io/dataplane-mode")
             == "ambient"
@@ -198,7 +196,7 @@ class SparkManager(ManagerStatusProtocol, WithLogging):
 
         ambient_mode = self.is_ambient(relation_id=relation.id)
 
-        self.logger.info(f"Ambient mode: {ambient_mode}")
+        self.logger.debug(f"Ambient mode: {ambient_mode}")
 
         spark_pipeline_poddefault = generate_poddefault_manifest(
             self.manifest_manager.poddefault_k8s_template,
